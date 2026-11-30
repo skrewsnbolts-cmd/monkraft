@@ -1,0 +1,592 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>MONKRAFT VR</title>
+<style>
+body {
+  margin:0;
+  overflow:hidden;
+  background:#87ceeb;
+  touch-action:none;
+  font-family:Arial;
+}
+canvas {display:block;}
+
+#title {
+  position:fixed;
+  top:12px;
+  width:100%;
+  text-align:center;
+  color:white;
+  font-size:27px;
+  font-weight:bold;
+  text-shadow:2px 2px 5px black;
+  pointer-events:none;
+}
+
+#status {
+  position:fixed;
+  top:48px;
+  width:100%;
+  text-align:center;
+  color:white;
+  text-shadow:1px 1px 3px black;
+  pointer-events:none;
+}
+
+#controls {
+  position:fixed;
+  bottom:20px;
+  left:0;
+  right:0;
+  display:flex;
+  justify-content:space-between;
+  padding:15px;
+  pointer-events:none;
+}
+
+.armButton {
+  width:100px;
+  height:100px;
+  border-radius:50%;
+  border:4px solid white;
+  background:#22aa44;
+  color:white;
+  font-size:17px;
+  font-weight:bold;
+  pointer-events:auto;
+  touch-action:none;
+}
+
+.armButton:active {
+  background:#ffb52e;
+}
+</style>
+</head>
+
+<body>
+
+<div id="title">MONKRAFT VR</div>
+<div id="status">FOREST MAP</div>
+
+<div id="controls">
+<button class="armButton" id="left">LEFT ARM</button>
+<button class="armButton" id="right">RIGHT ARM</button>
+</div>
+
+<script type="module">
+
+import * as THREE from
+'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+import { VRButton } from
+'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+// SCENE
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb,20,120);
+
+// PLAYER RIG
+
+const player = new THREE.Group();
+scene.add(player);
+
+const camera = new THREE.PerspectiveCamera(
+75,innerWidth/innerHeight,.1,200
+);
+
+camera.position.set(0,1.65,0);
+player.add(camera);
+
+// RENDERER
+
+const renderer = new THREE.WebGLRenderer({
+antialias:true
+});
+
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+// LIGHTS
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x557744,2));
+
+const sun = new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(10,20,10);
+scene.add(sun);
+
+// COLLISION OBJECTS
+
+const obstacles = [];
+
+function addObstacle(mesh,x,y,z,sx,sy,sz){
+
+mesh.position.set(x,y,z);
+scene.add(mesh);
+
+const box = new THREE.Box3().setFromObject(mesh);
+
+obstacles.push(box);
+
+return mesh;
+}
+
+// GROUND
+
+const floor = new THREE.Mesh(
+new THREE.PlaneGeometry(200,200),
+new THREE.MeshStandardMaterial({color:0x39a52b})
+);
+
+floor.rotation.x=-Math.PI/2;
+floor.position.y=0;
+scene.add(floor);
+
+// TREES
+
+function makeTree(x,z){
+
+const trunk = new THREE.Mesh(
+new THREE.CylinderGeometry(.35,.45,4,8),
+new THREE.MeshStandardMaterial({color:0x754421})
+);
+
+addObstacle(trunk,x,2,z,.8,4,.8);
+
+const leaves = new THREE.Mesh(
+new THREE.ConeGeometry(2.5,5,8),
+new THREE.MeshStandardMaterial({color:0x16852b})
+);
+
+leaves.position.set(x,5.5,z);
+scene.add(leaves);
+
+}
+
+for(let i=0;i<100;i++){
+
+let x=(Math.random()-.5)*90;
+let z=(Math.random()-.5)*90;
+
+if(Math.abs(x)<6 && Math.abs(z)<6) continue;
+
+makeTree(x,z);
+
+}
+
+// CLIMBING WALL
+
+const wall = new THREE.Mesh(
+new THREE.BoxGeometry(10,8,1),
+new THREE.MeshStandardMaterial({color:0x888888})
+);
+
+addObstacle(wall,0,4,-12,10,8,1);
+
+// SECOND WALL
+
+const wall2 = new THREE.Mesh(
+new THREE.BoxGeometry(1,7,10),
+new THREE.MeshStandardMaterial({color:0x777777})
+);
+
+addObstacle(wall2,-12,3.5,0,1,7,10);
+
+// ARMS
+
+function createArm(){
+
+const group = new THREE.Group();
+
+const material = new THREE.MeshStandardMaterial({
+color:0x8b542d
+});
+
+const upper = new THREE.Mesh(
+new THREE.CapsuleGeometry(.15,.75,4,8),
+material
+);
+
+upper.rotation.x=-.35;
+upper.position.y=-.35;
+
+const hand = new THREE.Mesh(
+new THREE.SphereGeometry(.22,16,16),
+material
+);
+
+hand.position.set(0,-.85,-.05);
+
+group.add(upper);
+group.add(hand);
+
+camera.add(group);
+
+return {group,hand};
+
+}
+
+const leftArm=createArm();
+const rightArm=createArm();
+
+leftArm.group.position.set(-.65,-.35,-.8);
+rightArm.group.position.set(.65,-.35,-.8);
+
+// ARM DATA
+
+const arms = {
+
+left:{
+...leftArm,
+active:false,
+phase:0,
+grabbed:false,
+anchor:new THREE.Vector3(),
+normal:new THREE.Vector3()
+},
+
+right:{
+...rightArm,
+active:false,
+phase:0,
+grabbed:false,
+anchor:new THREE.Vector3(),
+normal:new THREE.Vector3()
+}
+
+};
+
+let velocity = new THREE.Vector3();
+
+let status = document.getElementById('status');
+
+function updateStatus(){
+
+if(arms.left.grabbed && arms.right.grabbed){
+status.textContent='HANGING WITH BOTH HANDS!';
+}
+else if(arms.left.grabbed || arms.right.grabbed){
+status.textContent='GRABBED! CLIMB!';
+}
+else{
+status.textContent='FOREST MAP';
+}
+
+}
+
+// FIND HAND COLLISIONS
+
+function findCollision(position){
+
+// Ground collision
+
+if(position.y < .18){
+
+return {
+point:new THREE.Vector3(position.x,.18,position.z),
+normal:new THREE.Vector3(0,1,0)
+};
+
+}
+
+// Tree and wall collisions
+
+for(const box of obstacles){
+
+const expanded = box.clone().expandByScalar(.23);
+
+if(expanded.containsPoint(position)){
+
+const point = new THREE.Vector3();
+
+box.clampPoint(position,point);
+
+let normal = new THREE.Vector3().subVectors(position,point);
+
+if(normal.length()<.001){
+
+const distances = [
+position.x-box.min.x,
+box.max.x-position.x,
+position.y-box.min.y,
+box.max.y-position.y,
+position.z-box.min.z,
+box.max.z-position.z
+];
+
+const smallest=Math.min(...distances);
+const index=distances.indexOf(smallest);
+
+const normals=[
+new THREE.Vector3(-1,0,0),
+new THREE.Vector3(1,0,0),
+new THREE.Vector3(0,-1,0),
+new THREE.Vector3(0,1,0),
+new THREE.Vector3(0,0,-1),
+new THREE.Vector3(0,0,1)
+];
+
+normal.copy(normals[index]);
+}else{
+normal.normalize();
+}
+
+return {point,normal};
+
+}
+
+}
+
+return null;
+
+}
+
+// START GRAB
+
+function startArm(side){
+
+const arm=arms[side];
+
+if(arm.active)return;
+
+arm.active=true;
+arm.phase=0;
+arm.grabbed=false;
+
+}
+
+// RELEASE AND PUSH
+
+function releaseArm(side){
+
+const arm=arms[side];
+
+if(arm.grabbed){
+
+velocity.addScaledVector(arm.normal,.17);
+
+}
+
+arm.active=false;
+arm.grabbed=false;
+arm.phase=0;
+
+arm.group.position.y=-.35;
+arm.group.position.z=-.8;
+
+updateStatus();
+
+}
+
+// MOBILE BUTTONS
+
+function setupButton(id,side){
+
+const button=document.getElementById(id);
+
+button.addEventListener('pointerdown',e=>{
+e.preventDefault();
+button.setPointerCapture(e.pointerId);
+startArm(side);
+});
+
+button.addEventListener('pointerup',e=>{
+e.preventDefault();
+releaseArm(side);
+});
+
+button.addEventListener('pointercancel',()=>{
+releaseArm(side);
+});
+
+button.addEventListener('lostpointercapture',()=>{
+releaseArm(side);
+});
+
+}
+
+setupButton('left','left');
+setupButton('right','right');
+
+// VR CONTROLLERS
+
+for(let i=0;i<2;i++){
+
+const controller=renderer.xr.getController(i);
+
+controller.addEventListener('selectstart',()=>{
+startArm(i===0?'left':'right');
+});
+
+controller.addEventListener('selectend',()=>{
+releaseArm(i===0?'left':'right');
+});
+
+scene.add(controller);
+
+}
+
+// CAMERA LOOK
+
+let dragging=false;
+let lastX=0;
+let lastY=0;
+let yaw=0;
+let pitch=0;
+
+renderer.domElement.addEventListener('pointerdown',e=>{
+dragging=true;
+lastX=e.clientX;
+lastY=e.clientY;
+});
+
+window.addEventListener('pointerup',()=>{
+dragging=false;
+});
+
+window.addEventListener('pointermove',e=>{
+
+if(!dragging || renderer.xr.isPresenting)return;
+
+yaw-=(e.clientX-lastX)*.004;
+pitch-=(e.clientY-lastY)*.004;
+
+pitch=Math.max(-1.3,Math.min(1.3,pitch));
+
+camera.rotation.order='YXZ';
+camera.rotation.y=yaw;
+camera.rotation.x=pitch;
+
+lastX=e.clientX;
+lastY=e.clientY;
+
+});
+
+// MAIN GAME LOOP
+
+renderer.setAnimationLoop(()=>{
+
+const dt=1/60;
+
+// ANIMATE AND GRAB HANDS
+
+for(const side of ['left','right']){
+
+const arm=arms[side];
+
+if(!arm.active)continue;
+
+// Reach toward the floor and forward
+
+arm.phase=Math.min(1,arm.phase+dt*5);
+
+arm.group.position.y=-.35-.85*arm.phase;
+arm.group.position.z=-.8-.65*arm.phase;
+
+// Detect hand location
+
+arm.hand.updateWorldMatrix(true,false);
+
+const handPosition=new THREE.Vector3();
+
+arm.hand.getWorldPosition(handPosition);
+
+// Try to grab a surface
+
+if(!arm.grabbed){
+
+const hit=findCollision(handPosition);
+
+if(hit){
+
+arm.grabbed=true;
+arm.anchor.copy(hit.point);
+arm.normal.copy(hit.normal);
+
+velocity.set(0,0,0);
+
+}
+
+}
+
+// Keep hand attached to surface
+
+if(arm.grabbed){
+
+arm.hand.updateWorldMatrix(true,false);
+arm.hand.getWorldPosition(handPosition);
+
+const difference=new THREE.Vector3()
+.subVectors(arm.anchor,handPosition);
+
+// Move player to keep the hand planted
+
+player.position.add(difference);
+
+velocity.set(0,0,0);
+
+}
+
+}
+
+// GRAVITY
+
+const holding=arms.left.grabbed || arms.right.grabbed;
+
+if(!holding){
+
+velocity.y-=9.8*dt;
+
+player.position.addScaledVector(velocity,1);
+
+velocity.multiplyScalar(.985);
+
+}
+
+// FLOOR COLLISION
+
+const cameraWorld=new THREE.Vector3();
+camera.getWorldPosition(cameraWorld);
+
+if(cameraWorld.y<1.65){
+
+player.position.y+=1.65-cameraWorld.y;
+
+if(velocity.y<0)velocity.y=0;
+
+}
+
+// STATUS
+
+updateStatus();
+
+// DRAW
+
+renderer.render(scene,camera);
+
+});
+
+// RESIZE
+
+window.addEventListener('resize',()=>{
+
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+
+renderer.setSize(innerWidth,innerHeight);
+
+});
+
+</script>
+</body>
+</html>
